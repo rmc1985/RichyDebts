@@ -93,6 +93,9 @@ input,select{font:16px var(--sans);display:block;width:100%;min-width:0;padding:
  border:1px solid var(--line);background:var(--sur);color:var(--ink);-webkit-appearance:none;appearance:none}
 select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2399a' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 16px center;padding-right:40px}
 input[type=date]{min-height:54px}
+.pw{position:relative}.pw input{padding-right:52px}
+#ver{position:absolute;right:6px;top:9px;width:42px;height:42px;padding:0;border:0;background:none;color:var(--mut);display:grid;place-items:center;border-radius:12px}
+#ver:focus-visible{outline:2px solid var(--pri)}
 input:focus,select:focus{outline:0;border-color:var(--pri);box-shadow:0 0 0 3px color-mix(in srgb,var(--pri) 24%,transparent)}
 label{display:block;font-size:14px;font-weight:500;color:var(--mut)}
 .search{position:relative;margin:0 0 4px}
@@ -140,7 +143,8 @@ dialog h3{font:400 30px/1.1 var(--serif);margin:0 0 16px}
   <h1 class="mark">Me Deben</h1>
   <p id="msg" class="mut"></p>
   <input id="email" type="email" placeholder="Correo" aria-label="Correo" autocomplete="email" required>
-  <input id="pass" type="password" placeholder="Contraseña" aria-label="Contraseña" autocomplete="current-password" required>
+  <div class="pw" id="pw"><input id="pass" type="password" placeholder="Contraseña" aria-label="Contraseña" autocomplete="current-password" required>
+    <button type="button" id="ver" aria-label="Mostrar contraseña" aria-pressed="false"></button></div>
   <input id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="Código del correo" aria-label="Código del correo" hidden>
   <button class="full" id="go">Entrar</button>
   <p id="links"><a href="#" data-m="in">Ya tengo cuenta</a><a href="#" data-m="up">Crear cuenta</a><a href="#" data-m="forgot">Olvidé mi contraseña</a></p>
@@ -282,7 +286,7 @@ function mostrar(m,txt){
   $('msg').textContent=txt||t[0]; $('go').textContent=t[1];
   const cod=m==='upcode'||m==='fcode', pw=m==='in'||m==='up'||m==='newpass';
   $('email').hidden=m==='newpass'; $('email').readOnly=cod; $('email').required=m!=='newpass';
-  $('pass').hidden=!pw; $('pass').required=pw; $('pass').value='';
+  $('pw').hidden=!pw; if($('pass').type==='text') $('ver').click(); $('pass').hidden=!pw; $('pass').required=pw; $('pass').value='';
   $('pass').minLength=m==='in'?0:8; $('pass').autocomplete=m==='in'?'current-password':'new-password';
   $('code').hidden=!cod; $('code').required=cod; $('code').value='';
   $('links').hidden=cod||m==='newpass';
@@ -352,9 +356,13 @@ const P={
  bell:'<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15L6 16.5ZM10 20.5a2 2 0 0 0 4 0"/>',
  down:'<path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 19.5h14"/>', up:'<path d="M12 15.5V4.5M7.5 9 12 4.5 16.5 9M5 19.5h14"/>',
  lock:'<rect x="5" y="10.5" width="14" height="9.5" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
+ eye:'<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/>',
+ eyeoff:'<path d="M4 4l16 16M9.9 5.8A9.6 9.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a16 16 0 0 1-3.2 3.9M6.4 7.6A16 16 0 0 0 2.5 12S6 18.5 12 18.5c1.5 0 2.8-.4 4-1M10 10a3 3 0 0 0 4 4"/>',
  alert:'<circle cx="12" cy="12" r="8.5"/><path d="M12 8v5M12 16.5h.01"/>'};
 const ic=(n,s=22)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
 document.querySelectorAll('[data-ic]').forEach(e=>e.innerHTML=ic(e.dataset.ic));
+$('ver').innerHTML=ic('eye');
+$('ver').onclick=()=>{const o=$('pass').type==='password'; $('pass').type=o?'text':'password'; $('ver').innerHTML=ic(o?'eyeoff':'eye'); $('ver').setAttribute('aria-pressed',o); $('ver').setAttribute('aria-label',o?'Ocultar contraseña':'Mostrar contraseña')};
 
 const moneyH=c=>{const m=money(c), i=m.lastIndexOf('.'); return i<0?m:`${m.slice(0,i)}<small>${m.slice(i)}</small>`};
 const fm=x=>x?new Date(x+'T12:00').toLocaleDateString('es-MX',{day:'numeric',month:'short',year:'numeric'}):'';
