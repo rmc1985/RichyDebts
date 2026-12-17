@@ -153,10 +153,11 @@ dialog h3{font:400 30px/1.1 var(--serif);margin:0 0 16px}
 <div id="app" hidden>
   <div id="aviso" hidden></div>
   <main id="main"></main>
-  <button id="fab" data-a="nuevo"><span data-ic="plus"></span>Nuevo préstamo</button>
+  <button id="fab" data-a="nuevo"><span data-ic="plus"></span><span id="fabt">Nuevo préstamo</span></button>
   <nav aria-label="Secciones">
     <button data-a="tab" data-v="contactos"><span data-ic="users"></span>Contactos</button>
     <button data-a="tab" data-v="prestamos"><span data-ic="card"></span>Préstamos</button>
+    <button data-a="tab" data-v="deudas"><span data-ic="out"></span>Deudas</button>
     <button data-a="tab" data-v="historial"><span data-ic="clock"></span>Historial</button>
     <button data-a="tab" data-v="ajustes"><span data-ic="sliders"></span>Ajustes</button>
   </nav>
@@ -190,7 +191,7 @@ dialog h3{font:400 30px/1.1 var(--serif);margin:0 0 16px}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 const $=id=>document.getElementById(id), KEY='medeben';
-let mail='', uid, ver=0, existe=false, viejo=null, db=[], vista={s:'contactos'}, pila=[], q='', todos=false;
+let mail='', uid, ver=0, existe=false, viejo=null, pend=null, db=[], vista={s:'contactos'}, pila=[], q='', todos=false;
 const b64=a=>{let s='';new Uint8Array(a).forEach(x=>s+=String.fromCharCode(x));return btoa(s)};
 const bin=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
@@ -201,6 +202,7 @@ const paid=d=>d.pagos.reduce((s,p)=>s+p.c,0);
 const resta=d=>d.total-paid(d);
 const suma=l=>l.reduce((s,d)=>s+resta(d),0);
 const k=n=>n.trim().toLowerCase();
+const cobros=()=>db.filter(d=>!d.debo), deudas=()=>db.filter(d=>d.debo);
 const nuevoId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2);
 
 function tema(o){
@@ -272,8 +274,27 @@ async function entrar(){
   try{await cargar()}catch(e){return alert('No pude cargar tus datos: '+e.message)}
   db.forEach(d=>d.id=d.id||nuevoId());
   $('login').hidden=true; $('app').hidden=false; render(); avisar();
-  const box=localStorage.getItem(KEY);
-  if(!existe&&box){viejo=JSON.parse(box); $('dv').showModal()}
+  await viejos();
+}
+// Datos de la versión anterior: se respaldan cifrados en la nube y se importan con la contraseña vieja
+async function viejos(){
+  pend=null;
+  if(localStorage.getItem('mdi_'+uid)) return;
+  try{
+    const r=await sb.from('medeben').select('viejo').eq('user_id',uid).maybeSingle();
+    if(r.error) return; // sin red, o falta la columna "viejo" (ver supabase.sql)
+    const box=localStorage.getItem(KEY);
+    pend=r.data&&r.data.viejo||null;
+    if(!pend&&box&&(!existe||!db.length)){
+      const b=JSON.parse(box);
+      const w=existe?await sb.from('medeben').update({viejo:b}).eq('user_id',uid)
+                    :await sb.from('medeben').insert({user_id:uid,data:[],version:1,viejo:b});
+      if(w.error) return;
+      if(!existe){existe=true; ver=1; localStorage.setItem(CK(),JSON.stringify({db,ver}))}
+      pend=b;
+    }
+  }catch{}
+  if(pend&&!db.length){viejo=pend; $('dv').showModal()}
 }
 
 // ---- Pantalla de acceso
@@ -321,9 +342,13 @@ else $('msg').textContent='Falta configurar Supabase (SB_URL y SB_KEY).';
 // Importar datos de la versión anterior (cifrados con contraseña)
 $('fv').onsubmit=async e=>{
   e.preventDefault();
-  try{db=await descifrar(viejo,$('vpass').value)}catch{return alert('Contraseña incorrecta')}
+  if(db.length&&!confirm('Esto reemplaza los préstamos que ya tienes. ¿Continuar?')) return;
+  try{const n=await descifrar(viejo,$('vpass').value); db=n}catch{return alert('Contraseña incorrecta')}
   db.forEach(d=>d.id=d.id||nuevoId());
-  $('dv').close(); $('vpass').value=''; viejo=null; save(); alert('Datos importados');
+  $('dv').close(); $('vpass').value=''; viejo=null; await save();
+  localStorage.setItem('mdi_'+uid,'1'); pend=null;
+  try{await sb.from('medeben').update({viejo:null}).eq('user_id',uid)}catch{}
+  render(); alert('Datos importados');
 };
 $('vskip').onclick=()=>{$('dv').close(); viejo=null};
 
@@ -342,6 +367,7 @@ function vence(d){
 const tarde=d=>{const v=vence(d);return v&&v<=hoy()};
 
 const P={
+ out:'<path d="M7 17 17 7M9 7h8v8"/>',
  users:'<path d="M16 19v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 17.5V19"/><circle cx="10" cy="8" r="3.2"/><path d="M20 19v-1.5a3.5 3.5 0 0 0-2.6-3.4M15.5 4.9a3.2 3.2 0 0 1 0 6.2"/>',
  card:'<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10.5h18M7 15h3"/>',
  clock:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
@@ -371,46 +397,47 @@ const avatar=n=>`<i class="av" style="--h:${hue(n)}">${esc((n.trim()[0]||'?').to
 const estado=d=>{if(!resta(d)) return 'Pagado'; const v=vence(d); return !v?'Pendiente':v<hoy()?'Vencido':v===hoy()?'Vence hoy':'Pendiente'};
 const peor=l=>l.some(d=>estado(d)==='Vencido')?'Vencido':'Vence hoy';
 
-function hero(l,etq){
+function hero(l,etq,deb){
   const tot=l.reduce((s,d)=>s+d.total,0), cob=l.reduce((s,d)=>s+paid(d),0), n=l.filter(tarde).length;
   return `<section class="hero"><p class="mut">${etq}</p><h1 class="big">${moneyH(suma(l))}</h1>`+
-    (tot?`<div class="bar"><i style="width:${Math.round(cob/tot*100)}%"></i></div><p class="mut">Has cobrado ${money(cob)} de ${money(tot)}</p>`:'')+
-    (n?`<p class="alert">${ic('alert',18)}${n===1?'1 cobro llegó a su fecha':n+' cobros llegaron a su fecha'}</p>`:'')+'</section>';
+    (tot?`<div class="bar"><i style="width:${Math.round(cob/tot*100)}%"></i></div><p class="mut">${deb?'Has pagado':'Has cobrado'} ${money(cob)} de ${money(tot)}</p>`:'')+
+    (n?`<p class="alert">${ic('alert',18)}${deb?(n===1?'1 pago llegó a su fecha':n+' pagos llegaron a su fecha'):(n===1?'1 cobro llegó a su fecha':n+' cobros llegaron a su fecha')}</p>`:'')+'</section>';
 }
 const cabeza=(titulo,atras)=>`<header>${atras?`<button class="back" data-a="atras" aria-label="Volver">${ic('left')}</button>`:''}<h2>${titulo}</h2></header>`;
 const filtros=()=>`<div class="seg"><button class="${todos?'':'on'}" data-a="filtro" data-v="">Pendientes</button>
   <button class="${todos?'on':''}" data-a="filtro" data-v="1">Todos</button></div>`;
 const fila=d=>`<div class="row ${tarde(d)?'late':''}" data-a="ver" data-v="${d.id}">${avatar(d.n)}
-  <div class="rt"><b>${esc(d.concepto||'Préstamo')}</b><span>${esc(d.n)}</span></div>
+  <div class="rt"><b>${esc(d.concepto||(d.debo?'Deuda':'Préstamo'))}</b><span>${esc(d.n)}</span></div>
   <div class="amt">${resta(d)?money(resta(d)):`<span class="ok">${ic('check',16)}Pagado</span>`}<small>${tarde(d)?estado(d):'de '+money(d.total)}</small></div></div>`;
 
 function lista(){
   const s=vista.s; let rows;
   if(s==='contactos'){
     const g={};
-    db.forEach(d=>(g[k(d.n)]=g[k(d.n)]||[]).push(d));
+    cobros().forEach(d=>(g[k(d.n)]=g[k(d.n)]||[]).push(d));
     rows=Object.entries(g).filter(([n,l])=>n.includes(q)&&(todos||suma(l)>0))
       .sort((a,b)=>a[0].localeCompare(b[0]))
       .map(([n,l])=>`<div class="row ${l.some(tarde)?'late':''}" data-a="contacto" data-v="${esc(n)}">${avatar(l[0].n)}
         <div class="rt"><b>${esc(l[0].n)}</b><span>${l.length===1?'1 préstamo':l.length+' préstamos'}</span></div>
         <div class="amt">${money(suma(l))}${l.some(tarde)?'<small>'+peor(l.filter(tarde))+'</small>':''}</div></div>`);
   } else {
-    rows=db.filter(d=>(s!=='contacto'||k(d.n)===vista.id)&&(todos||resta(d)>0)
+    rows=(s==='deudas'?deudas():cobros()).filter(d=>(s!=='contacto'||k(d.n)===vista.id)&&(todos||resta(d)>0)
       &&(d.n+' '+(d.concepto||'')).toLowerCase().includes(q))
       .sort((a,b)=>b.creado.localeCompare(a.creado)).map(fila);
   }
   $('lista').innerHTML=rows.length?`<div class="grp">${rows.join('')}</div>`
-    :`<p class="empty">${q?'Sin resultados para esa búsqueda.':db.length?'No hay nada pendiente. Cambia a «Todos» para ver lo ya pagado.':'Aún no registras préstamos. Toca «Nuevo préstamo» para empezar.'}</p>`;
+    :`<p class="empty">${q?'Sin resultados para esa búsqueda.':(s==='deudas'?deudas():cobros()).length?'No hay nada pendiente. Cambia a «Todos» para ver lo ya pagado.':s==='deudas'?'No tienes deudas registradas. Toca «Nueva deuda» cuando debas algo.':'Aún no registras préstamos. Toca «Nuevo préstamo» para empezar.'}</p>`;
 }
 
 function render(){
   let s=vista.s;
-  const l=db.filter(d=>k(d.n)===vista.id);
+  const l=cobros().filter(d=>k(d.n)===vista.id);
   const d=db.find(x=>x.id===vista.id);
   if((s==='contacto'&&!l.length)||(s==='detalle'&&!d)){vista={s:'contactos'}; pila=[]; s='contactos'}
   let h='';
-  if(s==='contactos'||s==='prestamos'){
-    h=cabeza(s==='contactos'?'Contactos':'Préstamos')+hero(db,'Te deben en total')+
+  if(s==='contactos'||s==='prestamos'||s==='deudas'){
+    const dd=s==='deudas';
+    h=cabeza(s==='contactos'?'Contactos':dd?'Deudas':'Préstamos')+(dd?hero(deudas(),'Debes en total',true):hero(cobros(),'Te deben en total'))+
       `<label class="search">${ic('search',20)}<input id="q" type="search" placeholder="Buscar por nombre o concepto" aria-label="Buscar" value="${esc(q)}"></label>`+
       filtros()+'<div id="lista"></div>';
   }
@@ -423,54 +450,58 @@ function render(){
   if(s==='detalle'){
     const v=vence(d), est=estado(d), cob=paid(d);
     const kv=(a,b,c='')=>`<div class="kv"><span>${a}</span><b class="${c}">${b}</b></div>`;
-    h=cabeza(esc(d.concepto||'Préstamo'),true)+
+    h=cabeza(esc(d.concepto||(d.debo?'Deuda':'Préstamo')),true)+
       `<section class="hero"><p class="mut">${resta(d)?'Resta por pagar':'Préstamo liquidado'}</p><h1 class="big">${moneyH(resta(d))}</h1>
-       <div class="bar"><i style="width:${Math.round(cob/d.total*100)}%"></i></div><p class="mut">Has cobrado ${money(cob)} de ${money(d.total)}</p></section>`+
-      '<div class="grp">'+kv('Estado',est,est==='Vencido'||est==='Vence hoy'?'late':est==='Pagado'?'okc':'')+kv('Deudor',esc(d.n))+kv('Fecha del préstamo',fm(d.creado))+
+       <div class="bar"><i style="width:${Math.round(cob/d.total*100)}%"></i></div><p class="mut">${d.debo?'Has pagado':'Has cobrado'} ${money(cob)} de ${money(d.total)}</p></section>`+
+      '<div class="grp">'+kv('Estado',est,est==='Vencido'||est==='Vence hoy'?'late':est==='Pagado'?'okc':'')+kv(d.debo?'Acreedor':'Deudor',esc(d.n))+kv(d.debo?'Fecha de la deuda':'Fecha del préstamo',fm(d.creado))+
       (v?kv('Próximo vencimiento',fm(v)):'')+(d.tipo==='plazos'?kv('Plazos',d.num+' de '+money(d.total/d.num)):'')+'</div>'+
       (resta(d)?`<button class="full" data-a="abrirpago">${ic('plus',20)}Registrar pago</button>`:'')+
-      `<div class="acts">${v?`<button class="sec" data-a="cal">${ic('cal',18)}Calendario</button>`:''}<button class="sec" data-a="editar">${ic('edit',18)}Editar</button></div>`+
+      `<div class="acts">${v?`<button class="sec" data-a="cal">${ic('cal',18)}Recordatorio</button>`:''}<button class="sec" data-a="editar">${ic('edit',18)}Editar</button></div>`+
       '<h3 class="sub">Pagos</h3>'+
       (d.pagos.length?`<ul class="tl">${d.pagos.map((p,i)=>`<li><i></i><div><b>${money(p.c)}</b><span>${fm(p.f)}${p.nota?', '+esc(p.nota):''}</span></div>
         <button class="x" data-a="quitar" data-v="${i}" aria-label="Quitar pago">${ic('x',18)}</button></li>`).join('')}</ul>`
-        :'<p class="empty">Aún no hay pagos. Toca «Registrar pago» cuando recibas uno.</p>')+
-      '<button class="full red" data-a="borrar">Borrar préstamo</button>';
+        :'<p class="empty">Aún no hay pagos. Toca «Registrar pago» cuando '+(d.debo?'pagues':'recibas')+' uno.</p>')+
+      `<button class="full red" data-a="borrar">${d.debo?'Borrar deuda':'Borrar préstamo'}</button>`;
   }
   if(s==='form'){
-    const x=d||{n:vista.nombre||'',tel:vista.tel||'',tipo:'abierto',creado:hoy()};
+    const x=d||{n:vista.nombre||'',tel:vista.tel||'',tipo:'abierto',creado:hoy(),debo:vista.debo};
+    const dd=!!x.debo;
     const op=(v,txt,sel)=>`<option value="${v}" ${String(sel)===v?'selected':''}>${txt}</option>`;
-    h=cabeza(d?'Editar préstamo':'Nuevo préstamo',true)+`<form id="form">
-      <label>Nombre<input name="n" list="gente" value="${esc(x.n)}" autocomplete="off" required></label>
-      <datalist id="gente">${[...new Set(db.map(y=>y.n))].map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
+    h=cabeza(d?(dd?'Editar deuda':'Editar préstamo'):(dd?'Nueva deuda':'Nuevo préstamo'),true)+`<form id="form">
+      ${dd?'<input type="hidden" name="debo" value="1">':''}
+      <label>${dd?'A quién le debes':'Nombre'}<input name="n" list="gente" value="${esc(x.n)}" autocomplete="off" required></label>
+      <datalist id="gente">${[...new Set(db.filter(y=>!y.debo===!dd).map(y=>y.n))].map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
       <label>Teléfono (opcional)<input name="tel" type="tel" value="${esc(x.tel)}"></label>
-      <label>Concepto<input name="concepto" placeholder="Ej. mancuernas" value="${esc(x.concepto)}" maxlength="100" required></label>
-      <label>Monto<input name="monto" type="number" inputmode="decimal" step="0.01" min="0.01" value="${d?d.total/100:''}" required></label>
-      <label>Fecha del préstamo<input name="creado" type="date" value="${x.creado}" required></label>
+      <label>Concepto<input name="concepto" placeholder="${dd?'Ej. tarjeta, préstamo':'Ej. mancuernas'}" value="${esc(x.concepto)}" maxlength="100" required></label>
+      <label>${dd?'Monto que debes':'Monto'}<input name="monto" type="number" inputmode="decimal" step="0.01" min="0.01" value="${d?d.total/100:''}" required></label>
+      <label>${dd?'Fecha de la deuda':'Fecha del préstamo'}<input name="creado" type="date" value="${x.creado}" required></label>
       <label>Condiciones de pago<select name="tipo" id="tipo">${op('abierto','Sin plazo',x.tipo)}${op('fecha','Con fecha límite',x.tipo)}${op('plazos','En plazos',x.tipo)}</select></label>
       <label id="lf">Fecha límite o primer pago<input name="fecha" type="date" value="${x.fecha||''}"></label>
       <div id="lp"><label>Número de plazos<input name="num" type="number" min="2" value="${x.num||''}"></label>
       <label>Frecuencia<select name="cada">${op('7','Semanal',x.cada)}${op('15','Cada 15 días',x.cada)}${op('m','Mensual',x.cada)}</select></label></div>
-      <button class="full">Guardar préstamo</button></form>`;
+      <button class="full">${dd?'Guardar deuda':'Guardar préstamo'}</button></form>`;
   }
   if(s==='historial'){
     const ps=db.flatMap(y=>y.pagos.map(p=>({...p,y}))).sort((a,b)=>b.f.localeCompare(a.f)), m={};
     ps.forEach(p=>(m[p.f.slice(0,7)]=m[p.f.slice(0,7)]||[]).push(p));
     h=cabeza('Historial')+(Object.keys(m).map(mk=>`<h3 class="sub">${(t=>t[0].toUpperCase()+t.slice(1))(new Date(mk+'-15T12:00').toLocaleDateString('es-MX',{month:'long',year:'numeric'}))}</h3>
       <div class="grp">${m[mk].map(p=>`<div class="row" data-a="ver" data-v="${p.y.id}">${avatar(p.y.n)}
-      <div class="rt"><b>${esc(p.y.n)}</b><span>${esc(p.y.concepto||'Préstamo')}, ${fm(p.f)}</span></div><div class="amt ok">+${money(p.c)}</div></div>`).join('')}</div>`).join('')
+      <div class="rt"><b>${esc(p.y.n)}</b><span>${esc(p.y.concepto||(p.y.debo?'Deuda':'Préstamo'))}, ${fm(p.f)}</span></div><div class="amt ${p.y.debo?'':'ok'}">${p.y.debo?'−':'+'}${money(p.c)}</div></div>`).join('')}</div>`).join('')
       ||'<p class="empty">Aún no hay pagos. Aquí verás cada pago que registres.</p>');
   }
   if(s==='ajustes'){
     const it=(a,i,t,c='')=>`<button class="row ${c}" data-a="${a}">${ic(i)}<span class="rt"><b>${t}</b></span></button>`;
     h=cabeza('Ajustes')+(mail?`<p class="mut acct">Sesión iniciada como<br><b>${esc(mail)}</b></p>`:'')+
-      '<div class="grp">'+it('tema','moon','Tema claro u oscuro')+it('notif','bell','Activar avisos de cobro')+it('exp','down','Descargar respaldo')+it('imp','up','Restaurar desde respaldo')+'</div>'+
+      '<div class="grp">'+it('tema','moon','Tema claro u oscuro')+it('notif','bell','Activar avisos de cobro')+it('exp','down','Descargar respaldo')+it('imp','up','Restaurar desde respaldo')+(pend?it('viejos','down','Importar datos anteriores'):'')+'</div>'+
       '<div class="grp group2">'+it('salir','lock','Cerrar sesión','dng')+'</div>';
   }
   $('main').innerHTML=h;
   if($('lista')) lista();
   if($('tipo')) campos();
-  $('fab').hidden=!['contactos','prestamos','contacto'].includes(s);
-  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===s));
+  $('fab').hidden=!['contactos','prestamos','contacto','deudas'].includes(s);
+  $('fabt').textContent=s==='deudas'?'Nueva deuda':'Nuevo préstamo';
+  const sec=s==='detalle'||s==='form'?((d&&d.debo)||vista.debo?'deudas':'prestamos'):s==='contacto'?'contactos':s;
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===sec));
 }
 function campos(){
   $('lf').hidden=$('tipo').value==='abierto';
@@ -494,11 +525,11 @@ document.addEventListener('click',async e=>{
   if(a==='contacto') ir({s:'contacto',id:v});
   if(a==='ver') ir({s:'detalle',id:v});
   if(a==='nuevo'){
-    const l=vista.s==='contacto'?db.filter(x=>k(x.n)===vista.id):[];
-    ir({s:'form',nombre:l[0]?.n,tel:l.find(x=>x.tel)?.tel});
+    const l=vista.s==='contacto'?cobros().filter(x=>k(x.n)===vista.id):[];
+    ir({s:'form',nombre:l[0]?.n,tel:l.find(x=>x.tel)?.tel,debo:vista.s==='deudas'});
   }
   if(a==='editar') ir({s:'form',id:d.id});
-  if(a==='borrar'&&confirm('¿Borrar este préstamo y sus pagos?')){db.splice(db.indexOf(d),1); atras(); save()}
+  if(a==='borrar'&&confirm(d.debo?'¿Borrar esta deuda y sus pagos?':'¿Borrar este préstamo y sus pagos?')){db.splice(db.indexOf(d),1); atras(); save()}
   if(a==='quitar'&&confirm('¿Borrar este pago?')){d.pagos.splice(+v,1); save()}
   if(a==='abrirpago'){
     $('pago').reset(); $('pago').f.value=hoy(); $('pmonto').hidden=false; $('dlg').showModal();
@@ -508,7 +539,7 @@ document.addEventListener('click',async e=>{
     const f=vence(d).replace(/-/g,'');
     bajar(['BEGIN:VCALENDAR','VERSION:2.0','PRODID:medeben','BEGIN:VEVENT',
     'UID:'+nuevoId()+'@medeben','DTSTAMP:'+f+'T000000Z','DTSTART;VALUE=DATE:'+f,
-    'SUMMARY:Cobrar a '+d.n,'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:Cobro',
+    'SUMMARY:'+(d.debo?'Pagar a ':'Cobrar a ')+d.n,'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+(d.debo?'Pago':'Cobro'),
     'TRIGGER:PT9H','END:VALARM','END:VEVENT','END:VCALENDAR'].join('\r\n'),'cobro.ics','text/calendar');
   }
   if(a==='tema'){
@@ -522,6 +553,7 @@ document.addEventListener('click',async e=>{
   }
   if(a==='exp') bajar(JSON.stringify({v:2,db}),'respaldo.json','application/json');
   if(a==='imp') $('file').click();
+  if(a==='viejos'&&pend){viejo=pend; $('dv').showModal()}
   if(a==='salir'){
     if(localStorage.getItem(PK())&&!confirm('Tienes cambios sin subir. ¿Salir de todos modos?')) return;
     await sb.auth.signOut(); localStorage.removeItem(CK()); localStorage.removeItem(PK()); location.reload();
@@ -537,11 +569,11 @@ document.addEventListener('submit',e=>{
     const total=Math.round(f.monto*100), d=db.find(x=>x.id===vista.id);
     if(d&&total<paid(d)) return alert('El monto no puede ser menor a lo ya pagado');
     delete f.monto;
-    f.n=f.n.trim(); f.num=+f.num;
+    f.n=f.n.trim(); f.num=+f.num; if(f.debo) f.debo=true;
     if(d){
       const antes=k(d.n);
-      db.filter(x=>k(x.n)===antes).forEach(x=>{x.n=f.n; x.tel=f.tel});
-      pila.forEach(p=>{if(p.s==='contacto'&&p.id===antes) p.id=k(f.n)});
+      db.filter(x=>k(x.n)===antes&&!x.debo===!d.debo).forEach(x=>{x.n=f.n; x.tel=f.tel});
+      if(!d.debo) pila.forEach(p=>{if(p.s==='contacto'&&p.id===antes) p.id=k(f.n)});
       Object.assign(d,f,{total});
     } else {
       db.push({...f,total,id:nuevoId(),pagos:[]});
@@ -564,8 +596,8 @@ function bajar(txt,nombre,type){
 }
 async function avisar(){
   if(!('Notification' in window)||Notification.permission!=='granted') return;
-  const n=db.filter(tarde).length;
-  if(n) (await navigator.serviceWorker.ready).showNotification('Me Deben',{body:`Tienes ${n} cobro(s) pendiente(s)`});
+  const a=cobros().filter(tarde).length, b=deudas().filter(tarde).length;
+  if(a||b) (await navigator.serviceWorker.ready).showNotification('Me Deben',{body:[a&&`${a} cobro(s) pendiente(s)`,b&&`${b} pago(s) por hacer`].filter(Boolean).join(' y ')});
 }
 $('file').onchange=async e=>{
   const x=await e.target.files[0].text(); e.target.value='';
