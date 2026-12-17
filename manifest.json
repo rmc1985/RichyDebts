@@ -3,7 +3,7 @@
   "short_name": "Me Deben",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#f4f4f5",
-  "theme_color": "#0f766e",
-  "icons": [{"src":"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='85' font-size='85'>💰</text></svg>","sizes":"any","type":"image/svg+xml"}]
+  "background_color": "#EDF0EF",
+  "theme_color": "#0B5A50",
+  "icons": [{"src":"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' rx='112' fill='%230B5A50'/><text x='256' y='360' font-family='Georgia,serif' font-size='300' text-anchor='middle' fill='%23F3FBF8'>M</text></svg>","sizes":"any","type":"image/svg+xml"}]
 }
