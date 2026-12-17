@@ -173,9 +173,17 @@ dialog h3{font:400 30px/1.1 var(--serif);margin:0 0 16px}
     <input name="monto" id="pmonto" type="number" inputmode="decimal" step="0.01" min="0.01" placeholder="Monto" aria-label="Monto">
     <label>Fecha del pago<input name="f" type="date" required></label>
     <input name="nota" placeholder="Nota (opcional)" aria-label="Nota">
+    <label>Comprobante (foto, opcional)<input id="pimg" type="file" accept="image/*"></label>
     <button class="full">Guardar pago</button>
     <button type="button" class="full sec" data-a="cerrar">Cancelar</button>
   </form>
+</dialog>
+<dialog id="ac">
+  <h3 id="act">Pago registrado</h3>
+  <p class="mut" id="acs"></p>
+  <button class="full" id="acw">Compartir por WhatsApp</button>
+  <button class="full sec" id="acd">Descargar PDF</button>
+  <button class="full sec" data-a="cerrarac">Listo</button>
 </dialog>
 <dialog id="dv">
   <form id="fv">
@@ -368,6 +376,8 @@ const tarde=d=>{const v=vence(d);return v&&v<=hoy()};
 
 const P={
  out:'<path d="M7 17 17 7M9 7h8v8"/>',
+ doc:'<path d="M7 3.5h7l4 4V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1ZM14 3.5V8h4M9 13h6M9 16.5h6"/>',
+ share:'<path d="M12 15V4M8 8l4-4 4 4M5 13v5.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V13"/>',
  users:'<path d="M16 19v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 17.5V19"/><circle cx="10" cy="8" r="3.2"/><path d="M20 19v-1.5a3.5 3.5 0 0 0-2.6-3.4M15.5 4.9a3.2 3.2 0 0 1 0 6.2"/>',
  card:'<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10.5h18M7 15h3"/>',
  clock:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
@@ -458,7 +468,8 @@ function render(){
       (resta(d)?`<button class="full" data-a="abrirpago">${ic('plus',20)}Registrar pago</button>`:'')+
       `<div class="acts">${v?`<button class="sec" data-a="cal">${ic('cal',18)}Recordatorio</button>`:''}<button class="sec" data-a="editar">${ic('edit',18)}Editar</button></div>`+
       '<h3 class="sub">Pagos</h3>'+
-      (d.pagos.length?`<ul class="tl">${d.pagos.map((p,i)=>`<li><i></i><div><b>${money(p.c)}</b><span>${fm(p.f)}${p.nota?', '+esc(p.nota):''}</span></div>
+      (d.pagos.length?`<ul class="tl">${d.pagos.map((p,i)=>`<li><i></i><div><b>${money(p.c)}</b><span>${fm(p.f)}${p.nota?', '+esc(p.nota):''}${p.folio?'<br>Folio '+p.folio:''}</span></div>
+        <button class="x" data-a="acuse" data-v="${i}" aria-label="Ver acuse">${ic('doc',18)}</button>
         <button class="x" data-a="quitar" data-v="${i}" aria-label="Quitar pago">${ic('x',18)}</button></li>`).join('')}</ul>`
         :'<p class="empty">Aún no hay pagos. Toca «Registrar pago» cuando '+(d.debo?'pagues':'recibas')+' uno.</p>')+
       `<button class="full red" data-a="borrar">${d.debo?'Borrar deuda':'Borrar préstamo'}</button>`;
@@ -535,6 +546,14 @@ document.addEventListener('click',async e=>{
     $('pago').reset(); $('pago').f.value=hoy(); $('pmonto').hidden=false; $('dlg').showModal();
   }
   if(a==='cerrar') $('dlg').close();
+  if(a==='cerrarac') $('ac').close();
+  if(a==='acuse'){
+    const p=d.pagos[+v]; if(!p.folio){p.folio=folio(); save()}
+    let blob=null;
+    if(p.acuse){try{const r=await sb.storage.from('acuses').download(p.acuse); if(!r.error) blob=r.data}catch{}}
+    if(blob) abrirAcuse(d,p,blob,'Acuse guardado en tu cuenta.');
+    else abrirAcuse(d,p,pdfAcuse(datosAcuse(d,p),null),'Generado de nuevo; no incluye la foto del comprobante.');
+  }
   if(a==='cal'){
     const f=vence(d).replace(/-/g,'');
     bajar(['BEGIN:VCALENDAR','VERSION:2.0','PRODID:medeben','BEGIN:VEVENT',
@@ -560,7 +579,7 @@ document.addEventListener('click',async e=>{
   }
 });
 
-document.addEventListener('submit',e=>{
+document.addEventListener('submit',async e=>{
   if(e.target.id==='form'){
     e.preventDefault();
     const f=Object.fromEntries(new FormData(e.target));
@@ -585,10 +604,89 @@ document.addEventListener('submit',e=>{
     const f=Object.fromEntries(new FormData(e.target)), d=db.find(x=>x.id===vista.id);
     const c=f.modo==='total'?resta(d):Math.round(f.monto*100);
     if(!(c>0&&c<=resta(d))) return alert('Monto no válido');
-    d.pagos.push({f:f.f,c,nota:f.nota});
-    $('dlg').close(); save();
+    const p={f:f.f,c,nota:f.nota,folio:folio()}; let foto=null;
+    const fi=$('pimg').files[0];
+    if(fi){try{foto=await fotoJpeg(fi)}catch{alert('No pude leer la foto; el pago se guarda sin comprobante.')}}
+    d.pagos.push(p); $('dlg').close(); save(); await acuse(d,p,foto);
   }
 });
+
+// ---- Acuse en PDF (sin librerías) y comprobante
+const L1=t=>{const b=new Uint8Array(t.length); for(let i=0;i<t.length;i++){const c=t.charCodeAt(i); b[i]=c<256?c:63} return b};
+const pe=t=>String(t).replace(/[\\()]/g,'\\$&');
+const folio=()=>'MD-'+hoy().replace(/-/g,'')+'-'+Math.random().toString(36).slice(2,6).toUpperCase();
+const saldoDe=(d,p)=>d.total-d.pagos.slice(0,d.pagos.indexOf(p)+1).reduce((s,x)=>s+x.c,0);
+function datosAcuse(d,p){
+  const deb=!!d.debo, sa=saldoDe(d,p);
+  return {titulo:deb?'Constancia de pago':'Acuse de recibo', folio:p.folio, monto:money(p.c),
+    filas:[[deb?'Pagado a':'Recibido de',d.n],['Concepto',d.concepto||(deb?'Deuda':'Préstamo')],['Fecha del pago',fm(p.f)],
+      [deb?'Total de la deuda':'Total del préstamo',money(d.total)],['Saldo restante',sa>0?money(sa):'Liquidado']].concat(p.nota?[['Nota',p.nota]]:[])};
+}
+function textoAcuse(d,p){
+  const sa=saldoDe(d,p), fin=sa>0?'Saldo restante: '+money(sa)+'.':(d.debo?'Deuda liquidada.':'Préstamo liquidado.');
+  return d.debo?`Constancia de pago ${p.folio}: pagué ${money(p.c)} a ${d.n} el ${fm(p.f)}. ${fin}`
+               :`Acuse de recibo ${p.folio}: recibí ${money(p.c)} de ${d.n} el ${fm(p.f)}. ${fin}`;
+}
+function pdfAcuse(x,jpg){
+  let c='', y=720;
+  const T=(t,sz,b,col)=>{c+=`BT /F${b?2:1} ${sz} Tf ${col||'0.06 0.1 0.09'} rg 56 ${y} Td (${pe(t)}) Tj ET\n`};
+  T(x.titulo,24,1); y-=22; T('Folio '+x.folio,11,0,'0.4 0.45 0.44'); y-=18;
+  c+=`0.8 0.85 0.84 RG 0.8 w 56 ${y} m 556 ${y} l S\n`; y-=34;
+  T('Monto del pago',10,0,'0.4 0.45 0.44'); y-=34; T(x.monto,32,1,'0.04 0.35 0.31'); y-=34;
+  for(const [e,v] of x.filas){
+    T(e,10,0,'0.4 0.45 0.44'); y-=17;
+    const w=[]; let l=''; for(const pal of String(v).split(' ')){ if((l+' '+pal).length>72){w.push(l); l=pal} else l=l?l+' '+pal:pal } w.push(l);
+    for(const t of w){T(t,13,0); y-=17} y-=8;
+  }
+  if(jpg){
+    const mh=y-90, mw=500, k=Math.min(mw/jpg.w,mh/jpg.h,1), w=jpg.w*k, h=jpg.h*k;
+    if(mh>80) c+=`q ${w.toFixed(1)} 0 0 ${h.toFixed(1)} 56 ${(y-h).toFixed(1)} cm /Im Do Q\n`;
+  }
+  y=44; T('Generado con Me Deben. Conserva este documento como comprobante.',9,0,'0.5 0.55 0.54');
+  const parts=[], off=[]; let len=0;
+  const add=u=>{parts.push(u); len+=u.length};
+  const obj=(n,head,stream)=>{off[n]=len; add(L1(`${n} 0 obj\n${head}`)); if(stream){add(L1('\nstream\n')); add(stream); add(L1('\nendstream'))} add(L1('\nendobj\n'))};
+  add(L1('%PDF-1.4\n'));
+  obj(1,'<< /Type /Catalog /Pages 2 0 R >>'); obj(2,'<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+  obj(3,`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R /F2 6 0 R >>${jpg?' /XObject << /Im 7 0 R >>':''} >> /Contents 4 0 R >>`);
+  const cb=L1(c); obj(4,`<< /Length ${cb.length} >>`,cb);
+  obj(5,'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+  obj(6,'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+  if(jpg) obj(7,`<< /Type /XObject /Subtype /Image /Width ${jpg.w} /Height ${jpg.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.bytes.length} >>`,jpg.bytes);
+  const n=off.length, xo=len;
+  add(L1(`xref\n0 ${n}\n0000000000 65535 f \n`+off.slice(1).map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')+`trailer\n<< /Size ${n} /Root 1 0 R >>\nstartxref\n${xo}\n%%EOF`));
+  return new Blob(parts,{type:'application/pdf'});
+}
+async function fotoJpeg(file){ // reduce la foto para que pese poco
+  const bm=await createImageBitmap(file), k=Math.min(1,1400/Math.max(bm.width,bm.height));
+  const cv=document.createElement('canvas'); cv.width=Math.round(bm.width*k); cv.height=Math.round(bm.height*k);
+  const g=cv.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,cv.width,cv.height); g.drawImage(bm,0,0,cv.width,cv.height);
+  const b=await new Promise(r=>cv.toBlob(r,'image/jpeg',.72));
+  return {bytes:new Uint8Array(await b.arrayBuffer()),w:cv.width,h:cv.height};
+}
+let ult=null;
+function abrirAcuse(d,p,blob,msg){
+  ult={blob,nombre:p.folio+'.pdf',texto:textoAcuse(d,p),tel:d.tel};
+  $('act').textContent=d.debo?'Constancia de pago':'Acuse de recibo'; $('acs').textContent='Folio '+p.folio+'. '+msg;
+  if(!$('ac').open) $('ac').showModal();
+}
+async function acuse(d,p,foto){
+  const blob=pdfAcuse(datosAcuse(d,p),foto);
+  abrirAcuse(d,p,blob,'Guardando en tu cuenta…');
+  try{
+    const r=await sb.storage.from('acuses').upload(`${uid}/${p.folio}.pdf`,blob,{contentType:'application/pdf'});
+    if(r.error) throw r.error;
+    p.acuse=`${uid}/${p.folio}.pdf`; save(); $('acs').textContent='Folio '+p.folio+'. Acuse guardado en tu cuenta.';
+  }catch{ $('acs').textContent='Folio '+p.folio+'. No se pudo guardar el PDF en la nube; puedes volver a generarlo desde el pago.' }
+}
+$('acw').onclick=()=>{
+  const f=new File([ult.blob],ult.nombre,{type:'application/pdf'});
+  if(navigator.canShare&&navigator.canShare({files:[f]})) return navigator.share({files:[f],text:ult.texto}).catch(()=>{});
+  descargarAcuse(); const t=(ult.tel||'').replace(/\D/g,'');
+  window.open('https://wa.me/'+(t.length===10?'52'+t:t)+'?text='+encodeURIComponent(ult.texto),'_blank');
+};
+function descargarAcuse(){const a=document.createElement('a'); a.href=URL.createObjectURL(ult.blob); a.download=ult.nombre; a.click()}
+$('acd').onclick=descargarAcuse;
 
 function bajar(txt,nombre,type){
   const a=document.createElement('a');
