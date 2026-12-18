@@ -275,14 +275,29 @@ async function save(){
   localStorage.setItem(CK(),JSON.stringify({db,ver})); localStorage.setItem(PK(),'1');
   render(); await sync();
 }
-addEventListener('online',()=>{if(uid&&localStorage.getItem(PK())) sync()});
+let sinSesion=false; // true si abrimos con la copia local sin poder validar la sesión
+addEventListener('online',async()=>{
+  if(sinSesion){
+    let ok=false; try{ok=!!(await sb.auth.getSession()).data.session}catch{}
+    if(!ok){$('app').hidden=true; $('login').hidden=false; $('msg').textContent='Tu sesión expiró. Entra de nuevo para subir tus cambios.'; return}
+    sinSesion=false;
+  }
+  if(uid&&localStorage.getItem(PK())) sync();
+});
 
-async function entrar(){
-  const {data}=await sb.auth.getSession(); uid=data.session.user.id; mail=data.session.user.email||'';
+async function entrar(local){
+  if(local){uid=local.id; mail=local.email||''; sinSesion=true}
+  else{const {data}=await sb.auth.getSession(); uid=data.session.user.id; mail=data.session.user.email||''; sinSesion=false;
+    localStorage.setItem('mdu',JSON.stringify({id:uid,email:mail}))}
   try{await cargar()}catch(e){return alert('No pude cargar tus datos: '+e.message)}
   db.forEach(d=>d.id=d.id||nuevoId());
   $('login').hidden=true; $('app').hidden=false; render(); avisar();
-  await viejos();
+  if(!local) await viejos();
+}
+// Sin internet y con la sesión vencida: abre con la copia de este dispositivo (si ya había entrado aquí)
+function abrirLocal(){
+  let u=null; try{u=JSON.parse(localStorage.getItem('mdu'))}catch{}
+  if(u&&!navigator.onLine&&localStorage.getItem('mdc_'+u.id)) entrar(u);
 }
 // Datos de la versión anterior: se respaldan cifrados en la nube y se importan con la contraseña vieja
 async function viejos(){
@@ -344,7 +359,7 @@ $('login').onsubmit=async e=>{
   finally{$('go').disabled=false}
 };
 mostrar('in');
-if(sb) sb.auth.getSession().then(({data})=>{if(data.session) entrar()});
+if(sb) sb.auth.getSession().then(({data})=>{if(data.session) entrar(); else abrirLocal()}).catch(abrirLocal);
 else $('msg').textContent='Falta configurar Supabase (SB_URL y SB_KEY).';
 
 // Importar datos de la versión anterior (cifrados con contraseña)
@@ -586,7 +601,7 @@ document.addEventListener('click',async e=>{
   if(a==='viejos'&&pend){viejo=pend; $('dv').showModal()}
   if(a==='salir'){
     if(localStorage.getItem(PK())&&!confirm('Tienes cambios sin subir. ¿Salir de todos modos?')) return;
-    await sb.auth.signOut(); localStorage.removeItem(CK()); localStorage.removeItem(PK()); location.reload();
+    await sb.auth.signOut(); localStorage.removeItem(CK()); localStorage.removeItem(PK()); localStorage.removeItem('mdu'); location.reload();
   }
 });
 
