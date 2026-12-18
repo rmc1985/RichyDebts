@@ -360,10 +360,14 @@ $('fv').onsubmit=async e=>{
 };
 $('vskip').onclick=()=>{$('dv').close(); viejo=null};
 
+const cuota=d=>Math.max(1,Math.floor(d.total/d.num));
+const plazoActual=d=>Math.min(d.num-1,Math.floor(paid(d)/cuota(d)));
 function vence(d){
   if(d.tipo==='abierto'||resta(d)<=0) return '';
   if(d.tipo==='fecha') return d.fecha;
-  const i=Math.min(d.num-1,Math.floor(paid(d)/Math.max(1,Math.floor(d.total/d.num))));
+  return fechaPlazo(d,plazoActual(d));
+}
+function fechaPlazo(d,i){
   const f=new Date(d.fecha+'T12:00');
   if(d.cada==='m'){
     const dia=f.getDate();
@@ -466,7 +470,7 @@ function render(){
       '<div class="grp">'+kv('Estado',est,est==='Vencido'||est==='Vence hoy'?'late':est==='Pagado'?'okc':'')+kv(d.debo?'Acreedor':'Deudor',esc(d.n))+kv(d.debo?'Fecha de la deuda':'Fecha del préstamo',fm(d.creado))+
       (v?kv('Próximo vencimiento',fm(v)):'')+(d.tipo==='plazos'?kv('Plazos',d.num+' de '+money(d.total/d.num)):'')+'</div>'+
       (resta(d)?`<button class="full" data-a="abrirpago">${ic('plus',20)}Registrar pago</button>`:'')+
-      `<div class="acts">${v?`<button class="sec" data-a="cal">${ic('cal',18)}Recordatorio</button>`:''}<button class="sec" data-a="editar">${ic('edit',18)}Editar</button></div>`+
+      `<div class="acts">${v?`<button class="sec" data-a="cal">${ic('cal',18)}${d.tipo==='plazos'?'Agregar plazos al calendario':'Recordatorio'}</button>`:''}<button class="sec" data-a="editar">${ic('edit',18)}Editar</button></div>`+
       '<h3 class="sub">Pagos</h3>'+
       (d.pagos.length?`<ul class="tl">${d.pagos.map((p,i)=>`<li><i></i><div><b>${money(p.c)}</b><span>${fm(p.f)}${p.nota?', '+esc(p.nota):''}${p.folio?'<br>Folio '+p.folio:''}</span></div>
         <button class="x" data-a="acuse" data-v="${i}" aria-label="Ver acuse">${ic('doc',18)}</button>
@@ -555,11 +559,18 @@ document.addEventListener('click',async e=>{
     else abrirAcuse(d,p,pdfAcuse(datosAcuse(d,p),null),'Generado de nuevo; no incluye la foto del comprobante.');
   }
   if(a==='cal'){
-    const f=vence(d).replace(/-/g,'');
-    bajar(['BEGIN:VCALENDAR','VERSION:2.0','PRODID:medeben','BEGIN:VEVENT',
-    'UID:'+nuevoId()+'@medeben','DTSTAMP:'+f+'T000000Z','DTSTART;VALUE=DATE:'+f,
-    'SUMMARY:'+(d.debo?'Pagar a ':'Cobrar a ')+d.n,'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+(d.debo?'Pago':'Cobro'),
-    'TRIGGER:PT9H','END:VALARM','END:VEVENT','END:VCALENDAR'].join('\r\n'),'cobro.ics','text/calendar');
+    // un evento por cada plazo pendiente (o uno solo si es con fecha límite); mismo UID => reimportar actualiza, no duplica
+    const ev=[], now=new Date().toISOString().replace(/[-:]/g,'').slice(0,15)+'Z', e=t=>String(t).replace(/[,;\\]/g,'\\$&');
+    const quien=(d.debo?'Pagar a ':'Cobrar a ')+d.n;
+    const items=d.tipo==='plazos'?Array.from({length:d.num-plazoActual(d)},(_,j)=>{const i=plazoActual(d)+j;
+        const m=i===d.num-1?d.total-cuota(d)*(d.num-1):cuota(d); return {i,f:fechaPlazo(d,i),txt:`${quien}: ${money(m)} (plazo ${i+1} de ${d.num})`}})
+      :[{i:0,f:d.fecha,txt:`${quien}: ${money(resta(d))}`}];
+    for(const x of items){
+      const f=x.f.replace(/-/g,''), n=new Date(x.f+'T12:00'); n.setDate(n.getDate()+1);
+      ev.push('BEGIN:VEVENT','UID:'+d.id+'-'+x.i+'@medeben','DTSTAMP:'+now,'DTSTART;VALUE=DATE:'+f,'DTEND;VALUE=DATE:'+iso(n).replace(/-/g,''),
+        'SUMMARY:'+e(x.txt),'DESCRIPTION:'+e(d.concepto||''),'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+e(x.txt),'TRIGGER:PT9H','END:VALARM','END:VEVENT');
+    }
+    bajar(['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//medeben//ES',...ev,'END:VCALENDAR'].join('\r\n'),'pagos-'+d.n.replace(/\W+/g,'-')+'.ics','text/calendar');
   }
   if(a==='tema'){
     const o=!document.documentElement.classList.contains('dark');
